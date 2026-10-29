@@ -497,11 +497,11 @@ class Module(ABC):
             # Parse inputs
             inp = [s.state if _is_valid_signal(s) else s for s in args]
             all_constant = len(args) > 0 and not contains_signal(*args)
-            self._init_loc = get_init_str()
 
             if create and not all_constant:
                 # Make a copy
                 # self = copy.copy(self)
+                self._init_loc = get_init_str()
 
                 # Attach signals
                 self.sig_in = _parse_to_list(args)
