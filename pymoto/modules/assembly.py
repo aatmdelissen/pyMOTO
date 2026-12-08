@@ -681,7 +681,15 @@ class Strain(ElementOperation):
 
 
 class Stress(Strain):
-    """Calculate the average stresses per element
+    r"""Calculate the average stresses per element
+
+    The stresses are calculated using the strains, which depend on displacements (see :py:class:`pymoto.Strain`):
+    :math:`\mathbf{\sigma} = \mathbf{D} \mathbf{\epsilon} = \mathbfd{D}\mathbf{B}\mathbf{u}`
+
+    In 2D the calculated stress per element is 
+    :math:`\mathbf{\sigma} = \begin{bmatrix}\sigma_{xx} & \sigma_{yy} & \sigma_{xy} \end{bmatrix}`
+    and in 3D
+    :math:`\mathbf{\sigma} = \begin{bmatrix}\sigma_{xx} & \sigma_{yy} & \sigma_{zz} & \sigma_{yz} & \sigma_{zx} & \sigma_{xy} \end{bmatrix}`.
 
     Input Signal:
        - ``u``: Nodal vector of size ``(#dofs_per_node * #nodes)``
