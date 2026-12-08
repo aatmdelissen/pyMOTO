@@ -315,17 +315,18 @@ class AssembleGeneral(Module):
         return dx
 
 
-def get_B(dN_dx, voigt=True):
-    """Gets the strain-displacement relation (Cook, eq 3.1-9, P.80)
+def get_B(dN_dx):
+    r"""Gets the strain-displacement relation in Voigt notation with engineering strains (Cook, eq 3.1-9, P.80)
 
       - 1D : [ε_x]_i = B [u]_i
       - 2D : [ε_x; ε_y; γ_xy]_i = B [u, v]_i
-      - 3D : [ε_x; ε_y; ε_z; γ_xy; γ_yz; γ_zx]_i = B [u, v, w]_i (standard notation)
-             [ε_x; ε_y; ε_z; γ_yz; γ_zx; γ_xy]_i = B [u, v, w]_i (Voigt notation)
+      - 3D : [ε_x; ε_y; ε_z; γ_yz; γ_zx; γ_xy]_i = B [u, v, w]_i (Voigt notation)
+
+    For the shear strain :math:`\gamma_{xy} = \varepsilon_{xy} + \varepsilon_{yx} = 2\varepsilon_{xy}` to account for 
+    symmetry in the strain tensor.
 
     Args:
         dN_dx: Shape function derivatives [dNi_dxj] of size (#shapefn. x #dimensions)
-        voigt(optional): Use Voigt notation for the shear terms [yz, zx, xy] or standard notation [xy, yz, zx]
 
     Returns:
         B strain-displacement relation of size (#strains x #shapefn.*#dimensions)
@@ -338,35 +339,23 @@ def get_B(dN_dx, voigt=True):
             B[i, 0] = dN_dx[i, 0]
     elif n_dim == 2:
         for i in range(n_shapefn):
-            B[:, i * n_dim : (i + 1) * n_dim] = np.array(
-                [[dN_dx[0, i], 0], [0, dN_dx[1, i]], [dN_dx[1, i], dN_dx[0, i]]]
-            )
+            B[:, i * n_dim : (i + 1) * n_dim] = np.array([
+                [dN_dx[0, i], 0], 
+                [0, dN_dx[1, i]], 
+                [dN_dx[1, i], dN_dx[0, i]],
+            ])
     elif n_dim == 3:
         for i in range(n_shapefn):
-            if voigt:
-                B[:, i * n_dim : (i + 1) * n_dim] = np.array(
-                    [
-                        [dN_dx[0, i], 0, 0],
-                        [0, dN_dx[1, i], 0],
-                        [0, 0, dN_dx[2, i]],
-                        [0, dN_dx[2, i], dN_dx[1, i]],
-                        [dN_dx[2, i], 0, dN_dx[0, i]],
-                        [dN_dx[1, i], dN_dx[0, i], 0],
-                    ]
-                )
-            else:
-                B[:, i * n_dim : (i + 1) * n_dim] = np.array(
-                    [
-                        [dN_dx[0, i], 0, 0],
-                        [0, dN_dx[1, i], 0],
-                        [0, 0, dN_dx[2, i]],
-                        [dN_dx[1, i], dN_dx[0, i], 0],
-                        [0, dN_dx[2, i], dN_dx[1, i]],
-                        [dN_dx[2, i], 0, dN_dx[0, i]],
-                    ]
-                )
+            B[:, i * n_dim : (i + 1) * n_dim] = np.array([
+                [dN_dx[0, i], 0, 0],
+                [0, dN_dx[1, i], 0],
+                [0, 0, dN_dx[2, i]],
+                [0, dN_dx[2, i], dN_dx[1, i]],
+                [dN_dx[2, i], 0, dN_dx[0, i]],
+                [dN_dx[1, i], dN_dx[0, i], 0],
+            ])
     else:
-        raise ValueError(f"Number of dimensions ({n_dim}) cannot be greater than 3")
+        raise ValueError(f"Number of dimensions ({n_dim}) must be 1, 2, or 3")
     return B
 
 
@@ -626,22 +615,29 @@ class ElementOperation(Module):
 class Strain(ElementOperation):
     r"""Evaluate average mechanical strains in solid elements based on deformation
 
-    The strains are returned in Voigt notation.
-    :math:`\mathbf{\epsilon}_e = \mathbf{B} \mathbf{u}_e`
-
     Each integration point in the element has different strain values. Here, the average is returned.
 
-    The returned strain is either
-    :math:`\mathbf{\epsilon} = \begin{bmatrix}\epsilon_{xx} & \epsilon_{yy} & \epsilon_{xy} \end{bmatrix}`
-    in case ``voigt = False`` or
-    :math:`\mathbf{\epsilon} = \begin{bmatrix}\epsilon_{xx} & \epsilon_{yy} & \gamma_{xy} \end{bmatrix}`
-    in case ``voigt = True``, for which :math:`\gamma_{xy}=2\epsilon_{xy}`.
+    The user can choose to calculate the strain in either tensor or Voigt notation.
+
+    In case of strain tensor notation the matrix for each element is
+    :math:`\mathbf{\epsilon} = \begin{bmatrix} \epsilon_{xx} & \epsilon_{xy} \\ 
+                                               \epsilon_{xy} & \epsilon_{xy} \end{bmatrix}`
+    in 2D or 
+    :math:`\mathbf{\epsilon} = \begin{bmatrix} \epsilon_{xx} & \epsilon_{xy} & \epsilon_{xz} \\ 
+                                               \epsilon_{xy} & \epsilon_{yy} & \epsilon_{yz} \\ 
+                                               \epsilon_{xz} & \epsilon_{yz} & \epsilon_{zz} \end{bmatrix}`
+    in 3D.
+    For the Voigt notation cases, the strain is returned as a vector for each element as
+    :math:`\mathbf{\epsilon} = \mathbf{B} \mathbf{u}_e = \begin{bmatrix}\epsilon_{xx} & \epsilon_{yy} & \gamma_{xy} \end{bmatrix}`
+    in 2D or
+    :math:`\mathbf{\epsilon} = \begin{bmatrix}\epsilon_{xx} & \epsilon_{yy} & \epsilon_{zz} & \gamma_{yz} & \gamma_{zx} & \gamma_{xy} \end{bmatrix}`,
+    for which the engineering strain definition is used :math:`\gamma_{xy} = 2\epsilon_{xy}`.
 
     Input Signal:
-       - ``u``: Nodal vector of size ``(#dofs_per_node * #nodes)``
+       - `u`: Nodal vector of size `(#dofs_per_node * #nodes)`
 
     Output Signal:
-       - ``e``: Strain matrix of size ``(#strains_per_element, #elements)``
+       - `e`: Strain matrix of size `(#strains_per_element, #elements)` (Voigt) or `(#dim, #dim, #elements)` (tensor)
     """
 
     def __init__(self, domain: VoxelDomain, voigt: bool = True):
@@ -649,7 +645,7 @@ class Strain(ElementOperation):
 
         Args:
             domain (:py:class:`pymoto.VoxelDomain`): The finite element domain
-            voigt (bool, optional): Use Voigt strain notation (2x off-diagonal strain contribution). Defaults to True.
+            voigt (bool, optional): Use Voigt strain notation instead of tensor notation. Defaults to True.
         """
         # Numerical integration
         B = None
@@ -665,10 +661,23 @@ class Strain(ElementOperation):
                 B += B_add
 
         if voigt:
-            idx_shear = np.count_nonzero(B, axis=1) == 2 * domain.elemnodes  # Shear is combination of two displacements
-            B[idx_shear, :] *= 2  # Use engineering strain
+            elmat = B
+        else:
+            elmat = np.zeros((domain.dim, domain.dim, B.shape[-1]))
+            for i in range(domain.dim):
+                elmat[i, i, :] = B[i, :]
+            if domain.dim == 2:
+                elmat[0, 1, :] = B[2, :] / 2
+                elmat[1, 0, :] = B[2, :] / 2
+            elif domain.dim == 3: # xy or yz, zx, xy
+                elmat[1, 2, :] = B[3, :] / 2
+                elmat[2, 1, :] = B[3, :] / 2
+                elmat[2, 0, :] = B[4, :] / 2
+                elmat[0, 2, :] = B[4, :] / 2                
+                elmat[0, 1, :] = B[5, :] / 2
+                elmat[1, 0, :] = B[5, :] / 2
 
-        super().__init__(domain, B)
+        super().__init__(domain, elmat)
 
 
 class Stress(Strain):

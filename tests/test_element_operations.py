@@ -170,14 +170,14 @@ class TestStressStrain:
         # Test strain
         s_strain = pym.Strain(domain=domain)(pym.Signal(state=u))
         gam_xy_chk = disp/domain.unity
-        npt.assert_allclose(s_strain.state[:, 0], np.array([0, 0, 2*gam_xy_chk]), atol=1e-16)
+        npt.assert_allclose(s_strain.state[:, 0], np.array([0, 0, gam_xy_chk]), atol=1e-16)
         pym.finite_difference(tosig=s_strain, test_fn=fd_testfn)
 
         # Test stress
         E, nu = 67.0, 0.3
         s_stress = pym.Stress(domain=domain, e_modulus=E, poisson_ratio=nu)(pym.Signal(state=u))
         G = E / (2*(1+nu))
-        sxy_chk = 2 * G * gam_xy_chk
+        sxy_chk = G * gam_xy_chk
         npt.assert_allclose(s_stress.state[:, 0], np.array([0, 0, sxy_chk]), atol=1e-16)
         pym.finite_difference(tosig=s_stress, test_fn=fd_testfn)
 

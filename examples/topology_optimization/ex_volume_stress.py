@@ -89,16 +89,17 @@ if __name__ == "__main__":
         s_xsimp = pym.MathExpression(f"{xmin} + {1 - xmin}*inp0^3")(s_xfilt)
 
         # Assembly of stiffness matrix
-        s_K = pym.AssembleStiffness(domain, e_modulus=1.0, poisson_ratio=0.3, bc=dofs_left)(s_xsimp)
+        plane = 'stress'
+        s_K = pym.AssembleStiffness(domain, e_modulus=1.0, poisson_ratio=0.3, bc=dofs_left, plane=plane)(s_xsimp)
 
         # Solve
         s_displacement = pym.LinSolve()(s_K, f)
 
-        # Calculate stress components
-        s_stress = pym.Stress(domain, e_modulus=1.0, poisson_ratio=0.3)(s_displacement)
+        # Calculate stress components (Note: settings must match those of AssembleStiffness)
+        s_stress = pym.Stress(domain, e_modulus=1.0, poisson_ratio=0.3, plane=plane)(s_displacement)
 
         # Calculate Von-Mises stress
-        V = np.array([[1, -0.5, 0], [-0.5, 1, 0], [0, 0, 3]])  # Vandermonde matrix
+        V = np.array([[1, -0.5, 0], [-0.5, 1, 0], [0, 0, 3]])  # Vandermonde matrix (only valid for plane-stress!)
         s_stress_vm2 = pym.EinSum('ij,ik,kj->j')(s_stress, V, s_stress)
         s_stress_vm = pym.MathExpression('sqrt(inp0)')(s_stress_vm2)
 

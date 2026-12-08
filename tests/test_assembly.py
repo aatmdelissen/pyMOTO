@@ -152,8 +152,8 @@ class TestAssembleStiffness:
         npt.assert_allclose(s_stress[1], 0, atol=1e-10)
         npt.assert_allclose(s_stress[2], 0, atol=1e-10)
 
-
     def test_FEA_pure_tensile_3d_one_element(self):
+        """Uniaxial strain in x-direction"""
         Lx, Ly, Lz = 0.1, 0.2, 0.3
         domain = pym.VoxelDomain(1, 1, 1, unitx=Lx, unity=Ly, unitz=Lz)
         nodidx_left = domain.get_nodenumber(*np.meshgrid(0, range(domain.nely + 1), range(domain.nelz + 1))).flatten()
@@ -193,7 +193,7 @@ class TestAssembleStiffness:
         npt.assert_allclose(x[nodidx_right * 3], ux_chk, rtol=1e-10)
 
         # Transverse displacement using Poisson's effect
-        e_xx = ux_chk / Lx  # Strain in x-direction
+        e_xx = ux_chk / Lx  # Strain in x-direction (axial direction)
         e_trans = - nu * e_xx
         uy_chk = e_trans * Ly
         npt.assert_allclose(x[domain.get_nodenumber(1, 1, 0) * 3 + 1], uy_chk, rtol=1e-10)
@@ -205,6 +205,78 @@ class TestAssembleStiffness:
 
         sAsum = MatrixSum()(s_K)
         pym.finite_difference(s_x, sAsum, test_fn=fd_testfn)
+
+        # Check stress & strains
+        strain_voigt = pym.Strain(domain, voigt=True)(x)
+        npt.assert_allclose(strain_voigt, np.array([e_xx, e_trans, e_trans, 0.0, 0.0, 0.0])[:, None], atol=1e-15)
+        strain_tensor = pym.Strain(domain, voigt=False)(x)
+        npt.assert_allclose(strain_tensor, np.array([[e_xx, 0.0, 0.0], [0.0, e_trans, 0.0], [0.0, 0.0, e_trans]])[..., None], atol=1e-15)
+        stress = pym.Stress(domain, e_modulus=E, poisson_ratio=nu, plane="strain")(x)
+        npt.assert_allclose(stress, np.array([F/(Ly*Lz), 0, 0, 0, 0, 0])[:, None], atol=1e-10*np.linalg.norm(stress))
+
+    def test_FEA_pure_shear_2d(self):
+        """Pure shear of a single 2D plane-strain element"""
+        Lx, Ly, Lz = 0.1, 0.2, 0.3  # m
+        domain = pym.VoxelDomain(1, 1, unitx=Lx, unity=Ly, unitz=Lz)
+        E, nu = 210e+9, 0.3  # Pa, -
+        F = 1.0  # N
+        A = Lx * Lz  # m^2
+        gamma_ref = 0.1
+        G = E / (2 * (1 + nu))  # Shear modulus
+        tau_ref = G * gamma_ref  # Shear stress, Pa = N / m^2
+        F = tau_ref * A
+
+        bc = domain.get_dofnumber(domain.nodes[:, 0], [0, 1], ndof=2).flatten()
+        K = pym.AssembleStiffness(domain, e_modulus=E, poisson_ratio=nu, plane="strain", bc=bc)(np.ones(domain.nel))
+
+        f = np.zeros(domain.nnodes*2)
+        f[domain.nodes[:, -1]*2] = 1.0
+        f[domain.nodes[[0, -1], -1]*2] = 0.5
+        f *= F / np.sum(f)
+
+        u = pym.LinSolve()(K, f)
+
+        # Check stress & strains
+        strain_voigt = pym.Strain(domain, voigt=True)(u)
+        npt.assert_allclose(strain_voigt, np.array([0, 0, gamma_ref])[..., None], atol=1e-15)
+        strain_tensor = pym.Strain(domain, voigt=False)(u)
+        npt.assert_allclose(strain_tensor, np.array([[0, gamma_ref/2],[gamma_ref/2, 0]])[..., None], atol=1e-15)
+        stress = pym.Stress(domain, e_modulus=E, poisson_ratio=nu, plane="strain")(u)
+        npt.assert_allclose(stress, np.array([0, 0, tau_ref])[:, None], atol=1e-10*np.linalg.norm(stress))
+
+    def test_FEA_pure_shear_3d(self):
+        """Pure shear of a single 3D element"""
+        Lx, Ly, Lz = 0.1, 0.2, 0.3  # m
+        domain = pym.VoxelDomain(1, 1, 1, unitx=Lx, unity=Ly, unitz=Lz)
+        E, nu = 210e+9, 0.3  # Pa, -
+        F = 1.0  # N
+        A = Lx * Ly  # m^2
+        gamma_xz_ref = 0.1
+        gamma_yz_ref = 0.2
+        G = E / (2 * (1 + nu))  # Shear modulus
+        tau_xz_ref = G * gamma_xz_ref  # Shear stress, Pa = N / m^2
+        tau_yz_ref = G * gamma_yz_ref
+        Fx = tau_xz_ref * A
+        Fy = tau_yz_ref * A
+
+        bc = domain.get_dofnumber(domain.nodes[:, :, 0], [0, 1, 2], ndof=3).flatten()
+        K = pym.AssembleStiffness(domain, e_modulus=E, poisson_ratio=nu, plane="strain", bc=bc)(np.ones(domain.nel))
+
+        f = np.zeros(domain.nnodes*3)
+        f[domain.nodes[:, :, -1]*3] = Fx/4
+        f[domain.nodes[:, :, -1]*3+1] = Fy/4
+
+        u = pym.LinSolve()(K, f)
+
+        # Check stress & strains γ_yz; γ_zx; γ_xy
+        strain_voigt = pym.Strain(domain, voigt=True)(u)
+        npt.assert_allclose(strain_voigt, np.array([0, 0, 0, gamma_yz_ref, gamma_xz_ref, 0])[..., None], atol=1e-15)
+        strain_tensor = pym.Strain(domain, voigt=False)(u)
+        npt.assert_allclose(strain_tensor, np.array([[0, 0, gamma_xz_ref/2],[0, 0, gamma_yz_ref/2], [gamma_xz_ref/2, gamma_yz_ref/2, 0]])[..., None], atol=1e-15)
+        stress = pym.Stress(domain, e_modulus=E, poisson_ratio=nu, plane="strain")(u)
+        npt.assert_allclose(stress, np.array([0, 0, 0, tau_yz_ref, tau_xz_ref, 0])[:, None], atol=1e-10*np.linalg.norm(stress))
+
+        
 
 
 class TestAssembleMass:

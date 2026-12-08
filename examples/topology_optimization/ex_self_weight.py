@@ -49,7 +49,7 @@ gravity = np.array([0.0, -1.0]) * 9.81  # Gravity (m/s^2)
 3: fully-clamped
 4: double-arch
 """
-bc = 1
+bc = 3
 
 # Constraint on maximum volume
 use_volume_constraint = True
@@ -57,7 +57,7 @@ max_volume = 0.2  # Maximum allowed volume fraction
 
 # Constraint on maximum stress
 use_stress_constraint = True
-maximum_vm_stress = 0.2e+6  # Maximum stress value (Pa)
+maximum_vm_stress = 0.1e+6  # Maximum stress value (Pa)
 
 
 if __name__ == "__main__":
@@ -118,8 +118,9 @@ if __name__ == "__main__":
         bc_diag[fixed_dofs] = 100 * E * np.prod(domain.element_size)
         if hasattr(fixed_dofs, '__len__') and fixed_dofs.size > 2:
             bc_diag[fixed_dofs[[0, -1]]] /= 2 # edge effect 
-        Kfix = diags(bc_diag)  
-        s_K = pym.AssembleStiffness(domain, e_modulus=E, poisson_ratio=nu, add_constant=Kfix)(s_penalized_variables)
+        Kfix = diags(bc_diag)
+        plane = 'stress'
+        s_K = pym.AssembleStiffness(domain, e_modulus=E, poisson_ratio=nu, add_constant=Kfix, plane=plane)(s_penalized_variables)
 
         # Determine gravity load
         mass_el = rho * np.prod(domain.element_size)  # Mass of one element
@@ -149,8 +150,8 @@ if __name__ == "__main__":
 
         if use_stress_constraint:
             # Calculate stress
-            s_stress = pym.Stress(domain, e_modulus=E, poisson_ratio=nu)(s_u)
-            V = np.array([[1, -0.5, 0], [-0.5, 1, 0], [0, 0, 3]])  # Vandermonde matrix
+            s_stress = pym.Stress(domain, e_modulus=E, poisson_ratio=nu, plane=plane)(s_u)
+            V = np.array([[1, -0.5, 0], [-0.5, 1, 0], [0, 0, 3]])  # Vandermonde matrix (only valid for plane-stress!)
             s_stress_vm2 = pym.EinSum("ij,ik,kj->j")(s_stress, V, s_stress)
             s_stress_vm = pym.MathExpression('sqrt(inp0)*inp1')(s_stress_vm2, s_penalized_variables)
 
