@@ -51,7 +51,7 @@ Issues = "https://github.com/aatmdelissen/pyMOTO/issues"
 
 [project.optional-dependencies]
 fast = [
-    "mkl",
+    "mkl<2026",
     "opt-einsum",
 ]
 
