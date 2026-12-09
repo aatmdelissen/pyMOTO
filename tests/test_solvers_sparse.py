@@ -435,5 +435,27 @@ def test_sparse_cg(Atag):
     run_solver_test(pym.solvers.CG, A, b, **kwargs)
 
 
+@pytest.mark.parametrize('Atag', [
+    'mat_real_symm_pos_def',
+    'mat_complex_symm_pos_def_dynamic',
+])
+def test_triangular_lower_mkl(Atag):
+    L = spsp.tril(all_matrices[Atag], k=0).tocsr()  # Lower triangular part
+    np.random.seed(0)
+    b = np.random.rand(L.shape[0])
+    run_solver_test(pym.solvers.SolverSparseTriangular, L, b, lower=True)
+
+
+@pytest.mark.parametrize('Atag', [
+    'mat_real_symm_pos_def',
+    'mat_complex_symm_pos_def_dynamic',
+])
+def test_triangular_upper_mkl(Atag):
+    U = spsp.triu(all_matrices[Atag], k=0).tocsr()  # Upper triangular part
+    np.random.seed(0)
+    b = np.random.rand(U.shape[0])
+    run_solver_test(pym.solvers.SolverSparseTriangular, U, b, lower=False)
+
+    
 if __name__ == '__main__':
     pytest.main([__file__])

@@ -737,6 +737,7 @@ class SolverSparseTriangular(LinearSolver):
             self._mkl_ja = self.A.indices.astype(np.int32) + 1
     
     def solve_mkl(self, rhs, x0=None, trans="N"):
+        # Solve triangular system with Intel MKL 
         if libmkl is None:
             raise ImportError("IntelMKL is not available")
         
@@ -797,8 +798,8 @@ class SolverSparseTriangular(LinearSolver):
             # Fast version uses Intel MKL
             try:
                 return self.solve_mkl(rhs, x0=x0, trans=trans)
-            except (ImportError, TypeError) as e:
-                warnings.warn(f"Triangular solver with MKL failed ({e})")
+            except (ImportError, TypeError, NotImplementedError) as e:
+                warnings.warn(f"Triangular solver with MKL failed. Using SuperLU fallback solver. (Error: {e})")
                 pass
 
         # Fallback: Scipy uses SuperLU backpropagation, which is slow
