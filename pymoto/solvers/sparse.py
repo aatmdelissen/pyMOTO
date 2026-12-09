@@ -752,7 +752,7 @@ class SolverSparseTriangular(LinearSolver):
         #       libmkl.mkl_cspblas_dcsrsymv, 
         #       libmkl.mkl_cspblas_ccsrsymv, 
         #       libmkl.mkl_cspblas_zcsrsymv][type_idx]
-        fn = [libmkl.mkl_scsrtrsv,
+        fn = [libmkl.mkl_scsrtrsv,  # TODO: Removed in mkl 2026
               libmkl.mkl_dcsrtrsv,
               libmkl.mkl_ccsrtrsv,
               libmkl.mkl_zcsrtrsv,
@@ -777,10 +777,11 @@ class SolverSparseTriangular(LinearSolver):
             xes = [x[:, i] for i in range(rhs.shape[-1])]
 
         uplo = 'L'if self.lower else 'U'
+        trans_mkl = trans.upper().replace('H', 'C')  # Hermitian transpose is 'C' in MKL, but 'H' in pymoto
 
         for ri, xi in zip(rhses, xes):
             fn(ctypes.c_char_p(uplo.encode('utf-8')),
-               ctypes.c_char_p(trans.encode('utf-8')),
+               ctypes.c_char_p(trans_mkl.encode('utf-8')), 
                ctypes.c_char_p('N'.encode('utf-8')),  # diag
                ctypes.byref(ctypes.c_int32(self.A.shape[0])),  # m (number of rows)
                self.A.data.ctypes.data_as(c_data_p),  # a (matrix values)
