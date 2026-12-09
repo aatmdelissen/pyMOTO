@@ -44,7 +44,7 @@ N = 10
 all_matrices = dict(
     mat_real_diagonal=np.diag(np.random.rand(N)),
     mat_real_symm=make_symmetric(np.random.rand(N, N)),
-    mat_real_symm_pos_def=make_symm_pos_def(np.random.rand(N, N)),
+    mat_real_symm_pos_def=make_herm_pos_def(np.random.rand(N, N)),
     mat_real_asymm=np.random.rand(N, N),
     # Complex-valued matrices
     mat_complex_diagonal=np.diag(np.random.rand(N) + 1j*np.random.rand(N)),
