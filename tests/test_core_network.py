@@ -363,7 +363,7 @@ class TestSubsets:
             dm3 = self.SinkMod()
             sd1 = dm1()
             sd1.tag = 'd1'
-            sd2 = dm2(sd1, sx[2])
+            sd2 = dm2(sd1, sx[0:2])
             sd2.tag = 'd2'
             dm3(sd2)
 
