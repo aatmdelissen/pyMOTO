@@ -255,12 +255,14 @@ class TestModule:
 
         m = WrongResponse()  # One output signal
         pytest.raises(TypeError, m, sa, sb, msg="Number of out-signals should match number of returns in its response")
+        # m(sa, sb)
 
     def test_module_noresponse(self):
         class WrongResponse(pym.Module):
             def __wrong_call__(self, a):
                 return a * 2.0, a * 3.0  # Two returns
         pytest.raises(TypeError, WrongResponse, msg="__call__ should be implemented")
+        # WrongResponse()
 
     def test_faulty_sensitivity_definition(self):
         """ To check error messages """

@@ -10,12 +10,9 @@ from .utils import _parse_to_list
 
 
 # Local helper functions
-def err_fmt(*args):
+def err_fmt(*args, prefix: str = '\t| ') -> str:
     """Format error strings for locating Modules and Signals"""
-    err_str = ""
-    for a in args:
-        err_str += f"\n\t| {a}"
-    return err_str
+    return "\n".join((f"{prefix}{a}" for a in args))
 
 
 def colored(r, g, b, text):
@@ -101,8 +98,12 @@ class Signal:
         # Save error string to location where it is initialized
         self._init_loc = get_init_str()
 
-    def _err_str(self):
-        return err_fmt(f"Signal '{self.tag}', initialized in {self._init_loc}")
+    def _err_addnote(self, e: BaseException, err_msg: str = None):
+        signal_error_identifier = f"Above error was raised in Signal '{self.tag}', initialized in {self._init_loc}"
+        if getattr(e, '__notes__', None) is None or not any([signal_error_identifier in m for m in e.__notes__]):
+            e.add_note(err_fmt(signal_error_identifier))
+        if err_msg is not None:
+            e.add_note(err_fmt(err_msg))
 
     def add_sensitivity(self, ds: Any):
         """Add a new term to internal sensitivity"""
@@ -117,29 +118,29 @@ class Signal:
             else:
                 self.sensitivity += ds
             return self
-        except TypeError:
+        except TypeError as e:
+            senstype = type(self.sensitivity).__name__
             if isinstance(ds, type(self.sensitivity)):
-                raise TypeError(
-                    f"Cannot add to the sensitivity with type '{type(self.sensitivity).__name__}'" + self._err_str()
-                )
+                self._err_addnote(e, f"Cannot add to the sensitivity with type '{senstype}'")
             else:
-                raise TypeError(
-                    f"Adding wrong type '{type(ds).__name__}' to the sensitivity '{type(self.sensitivity).__name__}'"
-                    + self._err_str()
-                )
-        except ValueError:
+                dstype = type(ds).__name__
+                self._err_addnote(e, f"Adding wrong type '{dstype}' to the sensitivity of type '{senstype}'")
+            raise
+        except ValueError as e:
             sens_shape = self.sensitivity.shape if hasattr(self.sensitivity, "shape") else ()
             ds_shape = ds.shape if hasattr(ds, "shape") else ()
-            raise ValueError(
-                f"Cannot add argument of shape {ds_shape} to the sensitivity of shape {sens_shape}" + self._err_str()
-            ) from None
+            self._err_addnote(e, f"Cannot add argument of shape {ds_shape} to the sensitivity of shape {sens_shape}")
+            raise
+        except Exception as e:
+            self._err_addnote(e)
+            raise
 
     def reset(self, keep_alloc: bool = None):
         """Reset the sensitivities to zero or None
         This must be called to clear internal memory of subsequent sensitivity calculations.
 
         Args:
-            keep_alloc: Keep the sensitivity allocation intact?
+            keep_alloc (bool): Keep the sensitivity allocation intact
 
         Returns:
             self
@@ -157,7 +158,8 @@ class Signal:
             except TypeError:
                 stderr_warning(
                     f"""reset() - Cannot keep allocation because the operands *= or [] are not defined for 
-                    sensitivity type '{type(self.sensitivity).__name__}'""" + self._err_str()
+                    sensitivity type '{type(self.sensitivity).__name__}'
+                    \n\tin Signal '{self.tag}', initialized in {self._init_loc}"""
                 )
                 self.sensitivity = None
         else:
@@ -215,25 +217,28 @@ class SignalSlice(Signal):
         # Save error string to location where it is initialized
         self._init_loc = get_init_str()
 
+        # Attempt a slice to fail fast
+        self.state
+
     @property
     def state(self):
         try:
             return None if self.base.state is None else self.base.state[self.slice]
         except Exception as e:
             # Possibilities: Unslicable object (TypeError) or Wrong dimensions or out of range (IndexError)
-            raise type(e)(
-                str(e) + "\n\t| Above error was raised in SignalSlice.state (getter). Signal details:" + self._err_str()
-            ).with_traceback(sys.exc_info()[2])
+            self._err_addnote(e)
+            raise
 
     @state.setter
     def state(self, new_state):
         try:
+            if self.base.state is None:
+                raise ValueError("Cannot assign state, because state of unsliced signal is not set")
             self.base.state[self.slice] = new_state
         except Exception as e:
             # Possibilities: Unslicable object (TypeError) or Wrong dimensions or out of range (IndexError)
-            raise type(e)(
-                str(e) + "\n\t| Above error was raised in SignalSlice.state (setter). Signal details:" + self._err_str()
-            ).with_traceback(sys.exc_info()[2])
+            self._err_addnote(e)
+            raise
 
     @property
     def sensitivity(self):
@@ -241,11 +246,8 @@ class SignalSlice(Signal):
             return None if self.base.sensitivity is None else self.base.sensitivity[self.slice]
         except Exception as e:
             # Possibilities: Unslicable object (TypeError) or Wrong dimensions or out of range (IndexError)
-            raise type(e)(
-                str(e)
-                + "\n\t| Above error was raised in SignalSlice.sensitivity (getter). Signal details:"
-                + self._err_str()
-            ).with_traceback(sys.exc_info()[2])
+            self._err_addnote(e)
+            raise
 
     @sensitivity.setter
     def sensitivity(self, new_sens):
@@ -254,13 +256,15 @@ class SignalSlice(Signal):
                 # Initialize sensitivity of base-signal
                 if new_sens is None:
                     return  # Sensitivity doesn't need to be initialized when it is set to None
+                if self.base.state is None:
+                    raise ValueError("Cannot initialize sensitivity because state of unsliced signal is not set")
+                
                 try:
                     self.base.sensitivity = self.base.state * 0  # Make a new copy with 0 values
-                except TypeError:
-                    if self.base.state is None:
-                        raise TypeError("Could not initialize sensitivity because state is not set" + self._err_str())
-                    else:
-                        raise TypeError(f"Could not initialize sensitivity for type '{type(self.base.state).__name__}'")
+                except TypeError as e:
+                    basetypename = type(self.base.state).__name__
+                    self._err_addnote(e, f"Could not initialize sensitivity for type '{basetypename}'")
+                    raise
 
             if new_sens is None:
                 new_sens = 0  # reset() uses this
@@ -268,9 +272,8 @@ class SignalSlice(Signal):
             self.base.sensitivity[self.slice] = new_sens
         except Exception as e:
             # Possibilities: Unslicable object (TypeError) or Wrong dimensions or out of range (IndexError)
-            raise type(e)(
-                str(e) + "\n\t| Above error was raised in SignalSlice.state (setter). Signal details:" + self._err_str()
-            ).with_traceback(sys.exc_info()[2])
+            self._err_addnote(e)
+            raise
 
     def add_sensitivity(self, ds: Any):
         """Add a new term to internal sensitivity"""
@@ -278,31 +281,32 @@ class SignalSlice(Signal):
             if ds is None:
                 return
             if self.base.sensitivity is None:
-                self.base.sensitivity = self.base.state * 0
+                self.base.sensitivity = self.base.state * 0  # Zero-initialize base
                 # self.sensitivity = copy.deepcopy(ds)
 
             if hasattr(self.sensitivity, "add_sensitivity"):
                 # Allow user to implement a custom add_sensitivity function instead of __iadd__
                 self.sensitivity.add_sensitivity(ds)
             else:
-                self.sensitivity += ds
+                try:
+                    self.sensitivity += ds
+                except ValueError as e:
+                    sens_shape = self.sensitivity.shape if hasattr(self.sensitivity, "shape") else ()
+                    ds_shape = ds.shape if hasattr(ds, "shape") else ()
+                    self._err_addnote(e, f"Cannot add argument of shape {ds_shape} to the sensitivity of shape {sens_shape}")
+                    raise
             return self
-        except TypeError:
+        except TypeError as e:
+            sens_typename = type(self.sensitivity).__name__
             if isinstance(ds, type(self.sensitivity)):
-                raise TypeError(
-                    f"Cannot add to the sensitivity with type '{type(self.sensitivity).__name__}'" + self._err_str()
-                )
+                self._err_addnote(e, f"Cannot add to the sensitivity with type '{sens_typename}'")
             else:
-                raise TypeError(
-                    f"Adding wrong type '{type(ds).__name__}' to the sensitivity '{type(self.sensitivity).__name__}'"
-                    + self._err_str()
-                )
-        except ValueError:
-            sens_shape = self.sensitivity.shape if hasattr(self.sensitivity, "shape") else ()
-            ds_shape = ds.shape if hasattr(ds, "shape") else ()
-            raise ValueError(
-                f"Cannot add argument of shape {ds_shape} to the sensitivity of shape {sens_shape}" + self._err_str()
-            ) from None
+                ds_typename = type(ds).__name__
+                self._err_addnote(e, f"Adding wrong type '{ds_typename}' to the sensitivity '{sens_typename}'")
+            raise
+        except Exception as e:
+            self._err_addnote(e)
+            raise
 
     def reset(self, keep_alloc: bool = None):
         """Reset the sensitivities to zero or None
@@ -590,37 +594,47 @@ class Module(ABC):
         """
         return len(self.sig_out) if self.sig_out is not None else None
 
-    def _err_str(self, module_signature: bool = True, init: bool = True, fn=None):
-        str_list = []
+    def _err_addnote(self, e: BaseException, err_msg: str = None, module_signature: bool = True, init: bool = True, fn=None):
+        """ Add detailed notes about the module to an error message
+        Args:
+            e: The exception
+            err_msg: Message to add
+            module_signature: Add the module signature e.g. `Module 'MathExpression'(Inputs: x, y, z) --> Outputs: val`
+            init: Add line location where the module is initialized (used)
+            fn: Add line location where the module (method) is implemented in which the error was raised
+        """
+
+        if err_msg is not None:
+            e.add_note(err_fmt(err_msg))
 
         if module_signature:
-            inp_str = (
-                "Inputs: " + "Unconnected"
-                if self.sig_in is None
-                else (
-                    ", ".join([_get_sig_tag(s) for s in self.sig_in])
-                    if self.n_in > 0
-                    else "No inputs"
-                )
-            )
-            out_str = (
-                "Outputs: " + "Unconnected"
-                if self.sig_out is None
-                else (
-                    ", ".join([_get_sig_tag(s) for s in self.sig_out])
-                    if self.n_out > 0
-                    else "No outputs"
-                )
-            )
-            str_list.append(f"Module '{type(self).__name__}'( " + inp_str + " ) --> " + out_str)
+            if self.sig_in is None:
+                inp_str = "Inputs not connected"
+            elif self.n_in == 0:
+                inp_str = "No inputs"
+            else:
+                inp_str = "Inputs: " + ", ".join([_get_sig_tag(s) for s in self.sig_in])
+
+            if self.sig_out is None:
+                out_str = "Outputs not connected"
+            elif self.n_out == 0:
+                out_str = "No outputs"
+            else:
+                out_str = "Outputs: " +  ", ".join([_get_sig_tag(s) for s in self.sig_out])
+
+            e.add_note(err_fmt(f"Module '{type(self).__name__}'( " + inp_str + " ) --> " + out_str))
+
         if init and self._init_loc is not None:
-            str_list.append(f"Used in {self._init_loc}")
+            e.add_note(err_fmt(f"Used in {self._init_loc}"))
+
         if fn is not None:
             name = f"{fn.__self__.__class__.__name__}.{fn.__name__}{inspect.signature(fn)}"
-            lineno = inspect.getsourcelines(fn)[1]
+            try:
+                lineno = inspect.getsourcelines(fn)[1]
+            except OSError:
+                lineno = 1
             filename = inspect.getfile(fn)
-            str_list.append(f'Implementation in File "{filename}", line {lineno}, in {name}')
-        return err_fmt(*str_list)
+            e.add_note(err_fmt(f'Implementation in File "{filename}", line {lineno}, in {name}'))
 
     def response(self):
         """Calculate the response from sig_in and output this to sig_out"""
@@ -628,12 +642,9 @@ class Module(ABC):
             self._response(*self.sig_in)  # Calculate the actual response
             return self
         except Exception as e:
-            # https://stackoverflow.com/questions/6062576/adding-information-to-an-exception
-            raise type(e)(
-                str(e)
-                + "\n\t| Above error was raised when calling response(). Module details:"
-                + self._err_str(fn=self.__call__)
-            ).with_traceback(sys.exc_info()[2])
+            self._err_addnote(e, err_msg="Above error was raised when calling response(). Module details:", 
+                              fn=self.__call__)
+            raise
 
     def sensitivity(self):
         """Calculate sensitivities using backpropagation
@@ -667,11 +678,9 @@ class Module(ABC):
 
             return self
         except Exception as e:
-            raise type(e)(
-                str(e)
-                + "\n\t| Above error was raised when calling sensitivity(). Module details:"
-                + self._err_str(fn=self._sensitivity)
-            ).with_traceback(sys.exc_info()[2])
+            self._err_addnote(e, err_msg="Above error was raised when calling sensitivity(). Module details:", 
+                    fn=self._sensitivity)
+            raise
 
     def reset(self):
         """Reset the state of the sensitivities (they are set to zero or to None)"""
@@ -681,11 +690,9 @@ class Module(ABC):
             self._reset()
             return self
         except Exception as e:
-            raise type(e)(
-                str(e)
-                + "\n\t| Above error was raised when calling reset(). Module details:"
-                + self._err_str(fn=self.__call__)
-            ).with_traceback(sys.exc_info()[2])
+            self._err_addnote(e, err_msg="Above error was raised when calling reset(). Module details:", 
+                    fn=self.__call__)
+            raise
 
     def get_input_states(self, as_list=False):
         if self.sig_in is None:

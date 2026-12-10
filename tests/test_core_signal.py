@@ -123,8 +123,8 @@ class TestSignal:
         c.add_sensitivity(1.234)
         c.add_sensitivity(np.array(1.345))
         c.add_sensitivity(np.array([1.3344]))
-        # c.add_sensitivity(np.array([[394]]))
         pytest.raises(ValueError, c.add_sensitivity, np.array([[23454]]))  # Cannot add this shape to existing array
+        # c.add_sensitivity(np.array([[23454]]))
 
         d = pym.Signal('integer', 1.0)
         d.add_sensitivity(np.array([[23454]]))  # But it can be added to a float
@@ -135,13 +135,33 @@ class TestSignal:
                 self.val = val
         e = pym.Signal('foo')
         e.add_sensitivity(MyObj(1.3))
-        # e.add_sensitivity(MyObj(3.4))
         pytest.raises(TypeError, e.add_sensitivity, MyObj(3.4))
+        # e.add_sensitivity(MyObj(3.4))
+
+        # Any other error that may raise in addition
+        class RaisesObj:
+            def __init__(self, val):
+                self.val = val
+            def __iadd__(self, other):
+                raise NotImplementedError("This method exists but is not implemented")
+        e = pym.Signal('bar')
+        e.add_sensitivity(RaisesObj(1.3))
+        pytest.raises(NotImplementedError, e.add_sensitivity, RaisesObj(3.4))
+        # e.add_sensitivity(RaisesObj(3.4))
+
+        # NOTE: No exception is raised when a sensitivity is initialized that does not match the shape of state
+        s = pym.Signal('foo', state=np.array([1.,2.,3.]), sensitivity=np.array([5., 6., 7., 8.]))
+        pytest.raises(ValueError, s.add_sensitivity, np.array([1.,2.,3.]))
+        # s.add_sensitivity(np.array([1.,2.,3.]))
 
     def test_reset_errors(self):
         a = pym.Signal('floatingpoint')
         a.add_sensitivity(1.3)
-        a.reset(True)
+        assert a.sensitivity == 1.3
+        a.reset(keep_alloc=True)
+        assert a.sensitivity == 0.0
+        a.reset(keep_alloc=False)
+        assert a.sensitivity is None
 
         # With an object that doesnt have [] and *=
         class MyObj:
@@ -149,7 +169,7 @@ class TestSignal:
                 self.val = val
         b = pym.Signal('foo')
         b.add_sensitivity(MyObj(1.3)), pytest.warns(RuntimeWarning, b.reset, True)
-        # b.add_sensitivity(MyObj(1.3)), b.reset(True)  # Gives a warning, and just replaced by None
+        # b.add_sensitivity(MyObj(1.3)), b.reset(keep_alloc=True)  # Gives a warning, and just replaced by None
 
     def test_reference_copy(self):
         a = pym.Signal('original', 1.0)
@@ -163,8 +183,14 @@ class TestSignal:
 
 class TestSignalSlice:
     def test_slice_1d(self):
-
         sx = pym.Signal('x')
+        assert sx[0].state is None
+        assert sx[0, 2, 3:5].state is None  # Wrong slice, but works because there is no state set
+        # Assigning value in sliced signal does not work yet
+        def set_state(s, val):
+            s.state = val
+        pytest.raises(ValueError, set_state, sx[0], 1.0)
+        # sx[0].state = 1.0
         sx.state = np.random.rand(100)
         sx.state[1] = 0.314
         assert sx[0].state == sx.state[0]
@@ -187,10 +213,15 @@ class TestSignalSlice:
         assert np.allclose(sx.state[4:9], 0.2)
 
         assert sx[0].sensitivity is None
-        assert sx[1:34, 53, 123:56, [2, 34, 5]].sensitivity is None
+        # Create slice with wrong number of indices
+        pytest.raises(IndexError, sx.__getitem__, (slice(1,34), 53, slice(123,56), [2, 34, 5]))
+        # sx[1:34, 53, 123:56, [2, 34, 5]]
 
         sx[1].add_sensitivity(1.0)
+
+        # try to add sensitivity of wrong size
         pytest.raises(ValueError, sx[1].add_sensitivity, np.array([1, 2, 34]))
+        # sx[1].add_sensitivity(np.array([1, 2, 34]))
         assert sx.state.size == sx.sensitivity.size
         assert sx[1].state.size == sx[1].sensitivity.size
         assert sx[1].sensitivity == 1.0
@@ -213,12 +244,27 @@ class TestSignalSlice:
         assert np.allclose(sx[9].sensitivity, 0.0)
 
         sx[9:12].add_sensitivity(np.array([4, 5, 6]))
+
+        # Try to add sensitivity of wrong size
         pytest.raises(ValueError, sx[9:12].add_sensitivity, np.array([4, 5, 6, 4]))
+        # sx[9:12].add_sensitivity(np.array([4, 5, 6, 4]))
         assert np.allclose(sx[9:12].sensitivity, np.array([4, 5, 6]))
         sx[9:11].reset()
         assert np.allclose(sx[9:11].sensitivity, 0)
         assert np.allclose(sx.sensitivity[9:11], 0)
         assert sx[11].sensitivity == 6.0
+
+    def test_slice_of_a_slice(self):
+        sx = pym.Signal('x', np.zeros(10))
+        s_sliced = sx[1:3][1]
+        s_sliced.state = 1.0
+        assert sx.state[1:3][1] == 1.0
+        s_sliced.add_sensitivity(1.3)
+        assert sx.sensitivity[1:3][1] == 1.3
+        s_sliced.sensitivity = 1.4
+        assert sx.sensitivity[1:3][1] == 1.4
+        s_sliced.add_sensitivity(1.0)
+        assert sx.sensitivity[1:3][1] == 2.4
 
     def test_slice_error(self):
         class MyObj:
@@ -232,38 +278,51 @@ class TestSignalSlice:
             return s.sensitivity
 
         # Object that cannot be sliced
-        a = pym.Signal("myobj", state=MyObj(1.23), sensitivity=MyObj(1.34))
-        # call_state(a[2]) # Empty state
-        # call_sens(a[2])
-        pytest.raises(TypeError, call_state, a[2])
+        a0 = pym.Signal("myobj", state=MyObj(1.23), sensitivity=MyObj(1.34))
+        pytest.raises(TypeError, a0.__getitem__, 2)
+        # a0[2]
+
+        # Empty state is able to create a sliced signal, but getting sensitivity will raise error
+        a = pym.Signal("myobj", sensitivity=MyObj(1.34))
         pytest.raises(TypeError, call_sens, a[2])
+        # call_sens(a[2])
 
         # Too many dimensions
         b = pym.Signal("2dim", state=np.random.rand(10, 10), sensitivity=np.random.rand(10, 10))
-        # call_state(b[2,3,4]) # Too many dimensions
-        # call_sens(b[2,3,4])
-        pytest.raises(IndexError, call_state, b[2, 3, 4])
-        pytest.raises(IndexError, call_sens, b[2, 3, 4])
-        # call_state(b[np.array([1,2,493]), 1]) # Out of range
-        # call_sens(b[np.array([1,2,493]), 1])
-        pytest.raises(IndexError, call_state, b[np.array([1, 2, 493]), 1])
-        pytest.raises(IndexError, call_sens, b[np.array([1, 2, 493]), 1])
+        pytest.raises(IndexError, b.__getitem__, (2, 3, 4))
+        # b[2,3,4]
+        
+        # Out of range
+        pytest.raises(IndexError, b.__getitem__, (np.array([1, 2, 493]), 1))
+        # b[np.array([1,2,493]), 1]
 
     def test_sensitivity_set_error(self):
         s = pym.Signal("empty")
 
+        def set_state(s, val):
+            s.state = val
+
         def set_sens(s, val):
             s.sensitivity = val
 
-        # set_sens(s[2], 3.4) # Cannot set when state is None
-        pytest.raises(TypeError, set_sens, s[2], 3.4)
+        # Cannot set when state is None
+        pytest.raises(ValueError, set_state, s[2], 3.4)
+        # set_state(s[2], 3.4)
 
+        # Cannot set when sensitivity is None
+        pytest.raises(ValueError, set_sens, s[2], 3.4)
+        # set_sens(s[2], 3.4)
+
+        # Cannot zero-initialize this object
         class MyObj:
             def __init__(self, val):
                 self.val = val
-        a = pym.Signal("obj", MyObj(1.3))
-        # set_sens(a[3], 3.4) # Cannot zero-initialize this object
+            def __getitem__(self, slice):
+                return self.val[slice]
+        a = pym.Signal("obj", MyObj(np.zeros(5)))
+        
         pytest.raises(TypeError, set_sens, a[3], 3.4)
+        # set_sens(a[3], 3.4) 
 
     def test_slice_2d(self):
         s = pym.Signal("2D_vals", np.random.rand(10, 10))
@@ -319,6 +378,7 @@ class TestSignalSlice:
         sx_sliced = sx[np.arange(9, 12)]
         sx_sliced.add_sensitivity(np.array([4, 5, 6]))
         pytest.raises(ValueError, sx_sliced.add_sensitivity, np.array([4, 5, 6, 4]))
+        # sx_sliced.add_sensitivity(np.array([4, 5, 6, 4]))
         assert np.allclose(sx_sliced.sensitivity, np.array([4, 5, 6]))
         sx[np.arange(9, 11)].reset(keep_alloc=True)
         assert np.allclose(sx[np.arange(9, 11)].sensitivity, 0)
