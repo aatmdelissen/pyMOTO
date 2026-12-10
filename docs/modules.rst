@@ -126,6 +126,7 @@ Optimizers
    pymoto.minimize_oc
    pymoto.minimize_mma
    pymoto.minimize_slp
+   pymoto.Optimizer
    pymoto.OC
    pymoto.MMA
    pymoto.SLP
@@ -147,6 +148,7 @@ Linear Solvers
    pymoto.solvers.SolverSparsePardiso
    pymoto.solvers.SolverSparseCholeskyScikit
    pymoto.solvers.SolverSparseCholeskyCVXOPT
+   pymoto.solvers.SolverSparseTriangular
 
 Preconditioners
 
