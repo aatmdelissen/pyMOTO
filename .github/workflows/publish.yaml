@@ -118,7 +118,7 @@ jobs:
         run: conda install pip conda-build conda-forge::grayskull
 
       - name: Install setuptools
-        run: pip install setuptools<=80.10.2
+        run: pip install "setuptools<=80.10.2"
 
       - name: Generate meta.yaml with grayskull
         run: python -m grayskull pypi ./dist/pymoto-*.tar.gz
