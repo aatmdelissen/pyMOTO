@@ -115,7 +115,7 @@ jobs:
           miniconda-version: "latest"
           
       - name: Install conda-build
-        run: conda install pip conda-build conda-forge::grayskull
+        run: conda install pip conda-build conda-forge::grayskull setuptools
 
       - name: Generate meta.yaml with grayskull
         run: python -m grayskull pypi ./dist/pymoto-*.tar.gz
