@@ -1,7 +1,6 @@
 # pyMOTO | Modular Topology Optimization in Python
 
 [![10.5281/zenodo.8138859](https://zenodo.org/badge/DOI/10.5281/zenodo.8138859.svg)](https://doi.org/10.5281/zenodo.8138859) 
-[![anaconda.org/aatmdelissen/pymoto](https://anaconda.org/aatmdelissen/pymoto/badges/version.svg)](https://anaconda.org/aatmdelissen/pymoto)
 [![pypi.org/project/pyMOTO](https://badge.fury.io/py/pyMOTO.svg)](https://pypi.org/project/pyMOTO/)
 
 - **Documentation** [https://pymoto.readthedocs.io](https://pymoto.readthedocs.io)
@@ -30,11 +29,9 @@ Due to the modularity of the framework, existing modules can be reused and conne
 
 # Quick start installation
 1. Make sure you have Python running in some kind of virtual environment (e.g. 
-[uv](https://docs.astral.sh/uv/guides/install-python/), [conda](https://docs.conda.io/projects/conda/en/stable/), [miniconda](https://docs.conda.io/en/latest/miniconda.html),
+[uv (recommended)](https://docs.astral.sh/uv/guides/install-python/), [conda](https://docs.conda.io/projects/conda/en/stable/), [miniconda](https://docs.conda.io/en/latest/miniconda.html),
 [venv](https://realpython.com/python-virtual-environments-a-primer/))
-2. Install the `pymoto` Python package (and its dependencies)
-   - Option A (pip): Type `pip install pymoto` into your console to install (prepend with `uv` when using `uv`)
-   - Option B (conda): If you are working with Conda, install by `conda install -c aatmdelissen pymoto`
+2. Install the `pymoto` Python package (and its dependencies) by typing `pip install pymoto` into your console (prepend with `uv` when using `uv`)
 3. Optional: Install Intel MKL library for a fast linear solver with `pip install mkl`
    - This can also be achieved automatically by installing `pymoto` as `pip install pymoto[fast]`
 
