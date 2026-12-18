@@ -19,15 +19,19 @@ class MatrixSum(pym.Module):
 
 
 class TestAssembleGeneral:
-    def test_rows_columns(self):
+    @pytest.mark.parametrize('matrix_type', [sps.csr_matrix, sps.csc_matrix])
+    @pytest.mark.parametrize('ndof1', [1, 2])
+    @pytest.mark.parametrize('ndof2', [1, 2])
+    @pytest.mark.parametrize('reuse_sparsity', [True, False])
+    def test_rows_columns(self, matrix_type, ndof1, ndof2, reuse_sparsity):
         """ Check if element rows and columns are implemented correctly """
         domain = pym.VoxelDomain(1, 1)
-        elmat = np.arange(4*4).reshape((4, 4))
+        elmat = np.arange(4*4*ndof1*ndof2).reshape((4*ndof1, 4*ndof2))
 
         s_x = pym.Signal('x', state=np.ones(domain.nel))
 
         # Assemble matrix
-        sA = pym.AssembleGeneral(domain, element_matrix=elmat)(s_x)
+        sA = pym.AssembleGeneral(domain, element_matrix=elmat, matrix_type=matrix_type, reuse_sparsity=reuse_sparsity)(s_x)
 
         npt.assert_allclose(sA.state.toarray(), elmat)
 

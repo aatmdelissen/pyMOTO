@@ -109,37 +109,37 @@ class AssembleGeneral(Module):
         self.reuse_sparsity = reuse_sparsity and self.matrix_type in (sps.csc_matrix, sps.csr_matrix)
 
         if self.reuse_sparsity:
-            # indices: Column index for each value (CSR) or Row index (CSC)
-            # indptr: Data index for each row (CSR) or column (CSC)
-            sparsity_method = 'manual'
+            # Required information for CSR construction
+            # datamap: Maps separated data into non-zero data entries (#dofs^2/el * #el, )
+            # data: All non-zero entries in the matrix (#nnz, )
+            # indices: Column indices for each data entry in the matrix (#nnz, )
+            # indptr: Index pointer for each row to the first data entry in that row (m+1, )
+
+            is_csr = self.matrix_type == sps.csr_matrix  # TODO use this alias in the other methods
+            
+            if is_csr:
+                row_conn, col_conn = self.dofconn_row, self.dofconn_col
+                rows_per_node, cols_per_node = self.mdof, self.ndof
+                num_rows = self.m
+            else:  # Reverse row and col for CSC
+                row_conn, col_conn = self.dofconn_col, self.dofconn_row,
+                rows_per_node, cols_per_node = self.ndof, self.mdof
+                num_rows = self.n
+            rows_per_el, cols_per_el = rows_per_node * domain.elemnodes, cols_per_node * domain.elemnodes
+
+
+            sparsity_method = 'unique'
             if sparsity_method == 'unique':
+                # -------- METHOD BASED ON NUMPY UNIQUE FUNCTION -------
+                # This way of constructing csr/csc data structure is much easier, but also much slower...
                 rows = np.kron(self.dofconn_row, np.ones((1, domain.elemnodes * self.ndof), dtype=intT)).ravel()
                 cols = np.kron(self.dofconn_col, np.ones((domain.elemnodes * self.mdof, 1), dtype=intT)).ravel()
-
-                # -------- METHOD BASED ON UNIQUE -------
-                # This way of constructing csr/csc data structure is much easier, but also much slower...
-                if self.matrix_type == sps.csc_matrix:
-                    rc = np.vstack((cols, rows))
-                else:  # CSR
-                    rc = np.vstack((rows, cols))
-                unique_rc, unique_idx, self.datamap = np.unique(rc, axis=1, return_index=True, return_inverse=True)
-
+                rc = np.vstack((rows, cols)) if is_csr else np.vstack((cols, rows))
+                unique_rc, self.datamap = np.unique(rc, axis=1, return_inverse=True)
                 self.indices = unique_rc[1, :]
-                maxval = self.n if self.matrix_type == sps.csc_matrix else self.m
-                self.indptr = np.argwhere(np.diff(unique_rc[0, :], prepend=-1, append=maxval)).ravel()
+                self.indptr = np.argwhere(np.diff(unique_rc[0, :], prepend=-1, append=num_rows)).ravel()
             elif sparsity_method == 'manual':
                 # -------- MANUAL CONSTRUCITON OF CSR/CSC STRUCTURE -------
-                # self.indices = np.zeros(nnz)
-                # self.indptr = np.zeros(self.m + 1)
-                if self.matrix_type == sps.csr_matrix:
-                    row_conn, col_conn = self.dofconn_row, self.dofconn_col
-                    rows_per_el, cols_per_el = self.mdof * domain.elemnodes, self.ndof * domain.elemnodes
-                    num_rows = self.m
-                else:  # Reverse row and col for CSC
-                    row_conn, col_conn = self.dofconn_col, self.dofconn_row,
-                    rows_per_el, cols_per_el = self.ndof * domain.elemnodes, self.mdof * domain.elemnodes
-                    num_rows = self.n
-
                 # --- Sort row indices of all elements
                 row_indices_flat = row_conn.ravel()  # List of all rows                           (#rows/el * #el, )
                 index = np.argsort(row_indices_flat)  # Sort the rows from low to high            (#rows/el * #el, )
@@ -204,6 +204,116 @@ class AssembleGeneral(Module):
                     self.datamap = np.swapaxes(orig_data.reshape((-1, rows_per_el, cols_per_el)), 1, 2).ravel()
                 else:
                     self.datamap = orig_data.ravel()
+            
+            elif 'node' in sparsity_method:
+                 # Each node block consists of m x n dofs that are connected [node 0: dof 0, 1, 2] <-> [node1: dof 0, 1, 2]
+                conn = domain.conn
+                node_rows = np.kron(conn, np.ones((1, domain.elemnodes), dtype=intT)).ravel()
+                
+                if 'unique' in sparsity_method:
+                    # -------- METHOD BASED ON UNIQUE -------
+                    # This way of constructing csr/csc data structure is much easier, but also slower...
+                    node_rc = np.vstack((node_rows, np.kron(conn, np.ones((domain.elemnodes, 1), dtype=intT)).ravel()))
+                    node_unique_rc, node_datamap = np.unique(node_rc, axis=1, return_inverse=True)
+                    node_indices = node_unique_rc[1, :]
+                    node_indptr = np.argwhere(np.diff(node_unique_rc[0, :], prepend=-1, append=domain.nnodes)).ravel()
+
+                elif 'manual' in sparsity_method:
+                    # --- Sort row indices of all elements
+                    node_indices_flat = conn.ravel()  # List of all rows                           (#rows/el * #el, )
+                    index = np.argsort(node_indices_flat)  # Sort the rows from low to high        (#rows/el * #el, )
+                    nodes_sorted = node_indices_flat[index]  # Row index for each node             (#rows/el * #el, )
+                    from_el = index // domain.elemnodes  # Element corresponding to each the row   (#rows/el * #el, )
+                    inode, counts = np.unique(nodes_sorted, return_counts=True)  # Get unique row numbers (#rows, )
+                    cmax = counts.max()  # Maximum number of elements per row
+
+                    # --- Sort column indices of all elements
+                    # List of columns in each row: Not all rows have the same number of columns, so -1 denotes there is 
+                    # no column in that row
+                    column_map = -np.ones((domain.nnodes, cmax * domain.elemnodes), dtype=intT)  # (#rows, #maxcols/row)
+                    # Select vector for first entry of each unique value
+                    select = np.argwhere(np.diff(nodes_sorted, prepend=-1)>0).ravel()  
+                    for i in range(cmax):
+                        # Set correct columns in each row
+                        column_map[inode, i*domain.elemnodes:(i+1)*domain.elemnodes] = conn[from_el[select]]
+                        # Increment selector and look for the next value. If no values are remaining, remove from set
+                        inode = inode[counts>1]
+                        select = select[counts>1] + 1
+                        counts = counts[counts>1] - 1
+
+                    # Sort column indices per row
+                    idxsort_colmap = np.argsort(column_map, axis=1)
+                    sorted_column_map = column_map[np.arange(domain.nnodes)[:, None], idxsort_colmap]
+                    valid_col_entries = sorted_column_map >= 0  # All valid column entries
+                    # Select unique entries in the column map
+                    diff_sorted_cols = np.diff(sorted_column_map, axis=1, prepend=-1)
+                    select_unique = np.logical_and(diff_sorted_cols > 0, valid_col_entries)
+                    
+                    # --- Construct CSR data layout
+                    # Select all valid columns for the column indices (sorted row first, then column)
+                    node_indices = sorted_column_map[select_unique]  # (nnz, )
+
+                    # Get row index pointer (number of columns per row)
+                    node_indptr = np.zeros(domain.nnodes + 1, dtype=intT)
+                    np.cumsum(np.sum(select_unique, axis=1), out=node_indptr[1:])
+
+                    # Data index (reverse mapping)
+                    target_data_indices = np.arange(node_indices.size)  # Indices of the sparse matrix data-vector (nnz, )
+                    sorted_target_data = -np.ones_like(sorted_column_map)  
+                    sorted_target_data[select_unique] = target_data_indices
+                    
+                    for i in range(cmax):
+                        # Fill next duplicate entry with the same data-target index
+                        sel = np.logical_and(valid_col_entries, sorted_target_data < 0)
+                        tar = np.roll(sel, -1, axis=1)  
+                        sorted_target_data[sel] = sorted_target_data[tar]
+
+                    # Reverse sort columns
+                    unsorted_target_data = np.empty_like(sorted_column_map)
+                    unsorted_target_data[np.arange(domain.nnodes)[:, None], idxsort_colmap] = sorted_target_data
+
+                    # Reverse sort rows
+                    orig_data = np.zeros((domain.nel * domain.elemnodes, domain.elemnodes), dtype=intT)
+                    orig_data[index[None, :], :] = unsorted_target_data[unsorted_target_data>=0].reshape((-1, domain.elemnodes))
+                
+                    node_datamap = orig_data.ravel()
+
+                # ==== From here should be equal for manual/unique method, knowing the node connectivity information
+                nnz_nodes = node_indices.size
+                nnz = nnz_nodes * self.mdof * self.ndof
+                n_unique = np.diff(node_indptr) # == node_indptr[1:] - node_indptr[:-1]
+
+                # ---- row pointer
+                new_indptr = np.zeros(num_rows + 1, dtype=intT)
+                new_indptr[:-1] = (node_indptr[:-1, None]*rows_per_node + np.arange(rows_per_node)*n_unique[:, None]).ravel() * cols_per_node
+                new_indptr[-1] = nnz
+                # assert all(new_indptr == self.indptr)
+
+                # ---- column indices
+                node_rowidx = np.repeat(np.arange(domain.nnodes), n_unique)
+                node_ith_col = np.arange(nnz_nodes) - node_indptr[:-1][node_rowidx]  # Data in Ith column for compressed space
+                new_indices = np.zeros(nnz, dtype=intT)
+                for i in range(rows_per_node):
+                    for j in range(cols_per_node):
+                        offset_idx = node_indptr[:-1]*rows_per_node + i*n_unique 
+                        new_indices[(offset_idx[node_rowidx] + node_ith_col)*cols_per_node + j] = node_indices * cols_per_node + j
+
+                # assert all(new_indices == self.indices)
+
+                # ---- data map (#el * #dofs/el * #dofs/el) containing values <nnz
+                orig_datamap = np.zeros((domain.nel, rows_per_el, cols_per_el), dtype=intT)
+                offset_idx = (node_datamap + node_indptr[:-1][node_rows]*(rows_per_node-1)).reshape(domain.nel, domain.elemnodes, domain.elemnodes) * cols_per_node
+                stride_idx = (n_unique*cols_per_node)[node_rows].reshape(domain.nel, domain.elemnodes, domain.elemnodes)
+                for j in range(rows_per_node):
+                    for k in range(cols_per_node):
+                        orig_datamap[:, j::rows_per_node, k::cols_per_node] = offset_idx + k + j*stride_idx
+                if not is_csr:
+                    orig_datamap = np.swapaxes(orig_datamap, 1, 2)
+                # assert (orig_datamap == self.datamap.reshape(domain.nel, rows_per_el, cols_per_el)).all()
+
+                self.indptr = new_indptr
+                self.indices = new_indices
+                self.datamap = orig_datamap.ravel()
             else:
                 raise NotImplementedError(f"Sparsity method {sparsity_method} not implemented")
         
@@ -259,6 +369,10 @@ class AssembleGeneral(Module):
                 scaled_el = el_add.astype(dtype, copy=False)
             else:
                 scaled_el += el_add
+
+        # scaled_el = np.zeros((self.nel, *self.elmat[0].shape))
+        # for x, m in zip(xscale, self.elmat):
+        #     scaled_el += (x.ravel()[:, None, None] * m[None, :, :])  # Could be x.ravel()[:, None, None] * m[None, :, :] -> (#el, #dofs/el, #dofs/el)
 
         if self.reuse_sparsity:
             # NOTE: The actual matrix cannot be re-used, because scipy sometimes does some pruning on the background
