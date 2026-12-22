@@ -3,6 +3,7 @@ import numpy as np
 import scipy.sparse as sps
 import pymoto as pym
 import numpy.testing as npt
+from pymoto.modules.assembly import calculate_connectivity_data_manual, calculate_connectivity_data_unique, calculate_expanded_connectivity_data
 
 
 def fd_testfn(x0, dx, df_an, df_fd):
@@ -16,6 +17,74 @@ class MatrixSum(pym.Module):
     def _sensitivity(self, dAsum):
         A = self.get_input_states()
         return pym.DyadicMatrix(np.ones(A.shape[0]), np.ones(A.shape[1]), shape=A.shape) * dAsum
+
+
+class TestCompressedConnectivityCalculation:
+    @pytest.mark.parametrize('conn_fn', [calculate_connectivity_data_manual, calculate_connectivity_data_unique])
+    def test_symmetric(self, conn_fn):
+        # Define matrix connectivity structure
+        conn = np.array([[0, 1, 3],
+                         [1, 3, 4],
+                         [1, 2, 4]], dtype=int)
+
+        # Reference using scipy
+        rows = np.kron(conn, np.ones((1, 3), dtype=int)).ravel()
+        cols = np.kron(conn, np.ones((3, 1), dtype=int)).ravel()
+        vals = np.arange(3*3*3) + 1  # Add one to prevent zero-entries
+        mat_ref = sps.csr_matrix((vals, (rows, cols)))
+
+        # Check our implementation
+        indptr, indices, datamap = conn_fn(conn)
+        assert all(indptr == mat_ref.indptr)
+        assert all(indices == mat_ref.indices)
+        data = np.zeros_like(indices, dtype=vals.dtype)
+        np.add.at(data, datamap.ravel(), vals)
+        npt.assert_allclose(data, mat_ref.data)
+
+        mat = sps.csr_matrix((data, indices, indptr))
+        npt.assert_allclose(mat.toarray(), mat_ref.toarray())  # Check entire matrix
+
+    @pytest.mark.parametrize('conn_fn', [calculate_connectivity_data_manual, calculate_connectivity_data_unique])
+    def test_asymmetric(self, conn_fn):
+        conn_row = np.array([[0, 1, 3],
+                             [1, 3, 4],
+                             [1, 2, 4]], dtype=int)
+        conn_col = np.array([[0, 1, 2, 3],            
+                             [2, 3, 4, 5],        
+                             [0, 1, 4, 5]], dtype=int) 
+        # Reference using scipy
+        rows = np.kron(conn_row, np.ones((1, 4), dtype=int)).ravel()
+        cols = np.kron(conn_col, np.ones((3, 1), dtype=int)).ravel()
+        vals = np.arange(3*3*4) + 1  # Add one to prevent zero-entries
+        mat_ref = sps.csr_matrix((vals, (rows, cols)))
+
+        # Check our implementation
+        indptr, indices, datamap = conn_fn(conn_row, conn_col)
+        assert all(indptr == mat_ref.indptr)  # Check row pointer
+        assert all(indices == mat_ref.indices)  # Check column indices
+        data = np.zeros_like(indices, dtype=vals.dtype)
+        np.add.at(data, datamap.ravel(), vals)
+        npt.assert_allclose(data, mat_ref.data)  # Check data values
+        
+        mat = sps.csr_matrix((data, indices, indptr))
+        npt.assert_allclose(mat.toarray(), mat_ref.toarray())  # Check entire matrix
+
+    @pytest.mark.parametrize('ndof1,ndof2', [(1, 1), (2, 2), (3, 3), (2, 3)])
+    def test_expanded_connectivity(self, ndof1, ndof2):
+        domain = pym.VoxelDomain(2, 3, 4)
+        
+        # Reference solution
+        conn_ndim1 = domain.get_dofconnectivity(ndof=ndof1)
+        conn_ndim2 = domain.get_dofconnectivity(ndof=ndof2)
+        indptr_ref, indices_ref, datamap_ref = calculate_connectivity_data_manual(conn_ndim1, conn_ndim2)
+
+        # CSR data by node-wise calculations
+        indptr_node, indices_node, datamap_node = calculate_connectivity_data_manual(domain.conn)
+        indptr, indices, datamap = calculate_expanded_connectivity_data(indptr_node, indices_node, datamap_node, nrow_per_entry=ndof1, ncol_per_entry=ndof2)
+
+        assert all(indptr == indptr_ref)
+        assert all(indices == indices_ref)
+        assert (datamap == datamap_ref).all()
 
 
 class TestAssembleGeneral:
