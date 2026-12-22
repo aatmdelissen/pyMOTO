@@ -174,13 +174,12 @@ def calculate_expanded_connectivity_data(indptr0, indices0, datamap0, nrow_per_e
             indices[(offset_idx[rowidx0] + node_ith_col)*ncol_per_entry + j] = indices0 * ncol_per_entry + j
 
     # ---- data map (#el * #dofs/el * #dofs/el) containing values <nnz
-    datamap = np.zeros((datamap0.shape[0], datamap0.shape[1]*nrow_per_entry, datamap0.shape[2]*ncol_per_entry), dtype=intT)
     node_rows = rowidx0[datamap0]
-    offset_idx = (datamap0 + (indptr0[:-1]*(nrow_per_entry-1))[node_rows]) * ncol_per_entry
-    stride_idx = (n_unique*ncol_per_entry)[node_rows]
-    for j in range(nrow_per_entry):
-        for k in range(ncol_per_entry):
-            datamap[:, j::nrow_per_entry, k::ncol_per_entry] = offset_idx + k + j*stride_idx
+    datamap = np.repeat(
+        np.repeat((datamap0 + (indptr0[:-1]*(nrow_per_entry-1))[node_rows]) * ncol_per_entry, nrow_per_entry, axis=1) + 
+        np.tile(np.arange(nrow_per_entry)*ncol_per_entry, datamap0.shape[1])[None, :, None] * 
+        np.repeat(n_unique[node_rows], nrow_per_entry, axis=1)
+        , ncol_per_entry, axis=2) + np.tile(np.arange(ncol_per_entry), datamap0.shape[2])[None, None, :]
 
     return indptr, indices, datamap
 
