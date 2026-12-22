@@ -53,8 +53,7 @@ def calculate_connectivity_data_unique(conn_row, conn_col=None):
     datamap = datamap.reshape((-1, nrow_per_el, ncol_per_el))
     return indptr, indices, datamap
 
-from line_profiler import profile
-@profile
+
 def calculate_connectivity_data_manual(conn_row, conn_col=None):
     r"""'Manual' method of constructing CSR connectivity data
 
@@ -149,7 +148,7 @@ def calculate_connectivity_data_manual(conn_row, conn_col=None):
     datamap = datamap.reshape((-1, nrow_per_el, ncol_per_el))
     return indptr, indices, datamap
 
-@profile
+
 def calculate_expanded_connectivity_data(indptr0, indices0, datamap0, nrow_per_entry, ncol_per_entry=None):
     if ncol_per_entry is None:  # Symmetric expansion
         ncol_per_entry = nrow_per_entry
